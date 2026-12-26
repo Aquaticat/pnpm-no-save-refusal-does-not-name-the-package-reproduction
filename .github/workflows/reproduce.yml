@@ -1,0 +1,56 @@
+# A red job means the bug reproduced: the "Expected" step fails because the refusal does not name the package.
+# A green job means the refusal names it.
+name: reproduce
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: pnpm ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 12.30.1
+            sha256: 49bb526fbc273538be733746d044ac016f20b12c74bf57dd35f5296c433ca2c2
+          - version: 11.29.1
+            sha256: 03ef20107ae3738cfad4c3cc32e54c3c1ba145d1b28c51ad6043515674aa87dc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm ${{ matrix.version }} from its release, checked against a pinned checksum
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          mkdir "$RUNNER_TEMP/pnpm"
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/download" "https://github.com/pnpm/pnpm/releases/download/v$VERSION/pnpm-linux-x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/download" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/download" --directory "$RUNNER_TEMP/pnpm"
+          echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+
+      - name: Version
+        run: pnpm --version
+
+      - name: Control, pnpm update without --no-save is refused and names is-number
+        run: |
+          if pnpm update > with-save.txt 2>&1; then echo "the update was not refused"; exit 1; fi
+          cat with-save.txt
+          grep --fixed-strings 'is-number@6.0.0' with-save.txt
+
+      - name: pnpm update --no-save is refused
+        run: |
+          if pnpm update --no-save > no-save.txt 2>&1; then echo "the update was not refused"; exit 1; fi
+          cat no-save.txt
+          grep --fixed-strings 'ERR_PNPM_STRICT_MIN_RELEASE_AGE_REQUIRES_SAVE' no-save.txt
+
+      - name: Expected, the refusal names is-number
+        run: grep --fixed-strings 'is-number' no-save.txt
